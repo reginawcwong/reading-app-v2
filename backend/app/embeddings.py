@@ -1,18 +1,54 @@
 """Embedding generation and similarity search"""
 import json
+import os
+from typing import List
+
 import numpy as np
-from typing import List, Dict, Any
+import requests
 from openai import OpenAI
 from supabase import Client
 
 
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+OPENROUTER_EMBEDDINGS_URL = "https://openrouter.ai/api/v1/embeddings"
+
+
 def get_embedding(client: OpenAI, text: str) -> List[float]:
-    """Calls the embedding model via OpenRouter/OpenAI."""
-    response = client.embeddings.create(
-        input=[text.replace("\n", " ")],
-        model="openai/text-embedding-3-small" 
+    """Calls the embedding model via OpenRouter's embeddings HTTP API.
+
+    NOTE: We bypass the OpenAI Python client's embeddings helper because
+    its response parser is not compatible with OpenRouter's embeddings
+    responses in this environment (it was raising 'NoneType' errors).
+    """
+
+    if not OPENROUTER_API_KEY:
+        raise RuntimeError("OPENROUTER_API_KEY is not set; cannot generate embeddings.")
+
+    payload = {
+        "model": "openai/text-embedding-3-small",
+        "input": [text.replace("\n", " ")],
+    }
+
+    headers = {
+        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Content-Type": "application/json",
+        # Optional but recommended metadata
+        "X-Title": "reading-app-embeddings",
+    }
+
+    response = requests.post(
+        OPENROUTER_EMBEDDINGS_URL,
+        headers=headers,
+        json=payload,
+        timeout=30,
     )
-    return response.data[0].embedding
+    response.raise_for_status()
+
+    data = response.json()
+    if "data" not in data or not data["data"]:
+        raise RuntimeError(f"Invalid embedding response from OpenRouter: {data}")
+
+    return data["data"][0]["embedding"]
 
 
 def retrieve_semantic(supabase: Client, doc_id: int, query: str, client: OpenAI, user_id: str = None) -> str:
